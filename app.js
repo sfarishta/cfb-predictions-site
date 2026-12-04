@@ -55,6 +55,7 @@ async function init() {
   state.snapshots = meta.snapshots;
   state.latestSnapshot = meta.latest_snapshot;
   state.weeks = meta.weeks;
+  state.weekLabels = meta.week_labels || {};   // postseason pseudo-weeks (17+) are named by the games they hold
   state.latestWeek = meta.latest_week;
   state.currentWeek = meta.current_week ?? meta.latest_week;
   state.currentSnapshot = meta.latest_snapshot;
@@ -79,12 +80,16 @@ async function init() {
 }
 
 // ---- Selectors ---------------------------------------------------
+function weekLabel(w) {
+  return (state.weekLabels && state.weekLabels[w]) || `Week ${w}`;
+}
+
 function buildWeekSelect() {
   weekSelect.innerHTML = '';
   state.weeks.forEach(w => {
     const opt = document.createElement('option');
     opt.value = w;
-    opt.textContent = `Week ${w}`;
+    opt.textContent = weekLabel(w);
     if (w === state.currentWeek) opt.selected = true;
     weekSelect.appendChild(opt);
   });
@@ -330,6 +335,10 @@ function mapToStaticPath(apiUrl) {
     const id = psGameMatch[1];
     return { filePath: `${STATIC_BASE}/postseason/game_${id}_${snapTag}.json` };
   }
+  // 7a. Real bowl and CFP games (one file)
+  if (path.startsWith('/api/postseason/real')) {
+    return { filePath: `${STATIC_BASE}/postseason/real.json` };
+  }
   // 7. Postseason bracket
   if (path.startsWith('/api/postseason')) {
     return { filePath: `${STATIC_BASE}/postseason/bracket_${snapTag}.json` };
@@ -490,7 +499,7 @@ async function renderGames() {
     games = await apiFetch(`/api/games?${params}`);
   } catch (e) {
     if (tok !== renderToken) return;
-    app.innerHTML = `<div class="empty-state">No games found for Week ${state.currentWeek}.</div>`;
+    app.innerHTML = `<div class="empty-state">No games found for ${weekLabel(state.currentWeek)}.</div>`;
     return;
   }
   if (tok !== renderToken) return;
@@ -501,7 +510,7 @@ async function renderGames() {
   const blendMode = state.forecastMode === 'blend';
   const html = `
     <div class="section-header">
-      <h1 class="section-title">Week ${state.currentWeek} Games${blendMode ? ' · Market-blended' : ''}</h1>
+      <h1 class="section-title">${state.weekLabels?.[state.currentWeek] ? escHtml(weekLabel(state.currentWeek)) : `Week ${state.currentWeek} Games`}${blendMode ? ' · Market-blended' : ''}</h1>
       <span>${games.length} games &nbsp;·&nbsp; ${completedCount} completed &nbsp;·&nbsp; ${ensembleCount} on ensemble${blendMode ? ` &nbsp;·&nbsp; ${blendCount} blended` : ''}</span>
     </div>
     <p class="forecast-legend">
@@ -572,6 +581,7 @@ function buildGameCard(g) {
       <span>${badge} ${forecastBadge(g)}</span>
       <span>${g.start_date ? escHtml(formatDate(g.start_date)) : ''}</span>
     </div>
+    ${g.event ? `<div class="game-event">${escHtml(g.event)}</div>` : ''}
     <div class="game-matchup">
       <div class="team-row">
         <span class="team-name${realAwayWon ? ' winner' : ''}">${teamLogo(g.away_team)}${teamLink(g.away_team)}</span>
@@ -625,7 +635,9 @@ async function renderPBP(gameId) {
   showLoader();
 
   let game = state.currentGameMeta ?? null;
-  const isPostseasonGame = isPostseasonId(gameId) || state.previousPage === 'postseason';
+  // A real bowl/CFP game (opened from the Postseason page's real section) carries `round`; the simulated bracket's games do not.
+  const isRealPostseasonGame = Boolean(state.currentGameMeta && state.currentGameMeta.round !== undefined);
+  const isPostseasonGame = isPostseasonId(gameId) || (state.previousPage === 'postseason' && !isRealPostseasonGame);
 
   if (!game) {
     if (isPostseasonGame) {
@@ -712,7 +724,7 @@ async function renderPBP(gameId) {
 
   const fromTeam = state.previousPage === 'team' && state.currentTeamSlug;
   const backTarget = fromTeam ? 'team' : (state.previousPage === 'postseason' ? 'postseason' : 'games');
-  const backLabel = fromTeam ? '← Back to team page' : (state.previousPage === 'postseason' ? '← Back to Postseason Bracket' : `← Back to Week ${state.currentWeek}`);
+  const backLabel = fromTeam ? '← Back to team page' : (state.previousPage === 'postseason' ? (isRealPostseasonGame ? '← Back to Postseason' : '← Back to Postseason Bracket') : `← Back to ${weekLabel(state.currentWeek)}`);
   const stageTitle = game?.title || game?.bowl_name || game?.stage || '';
   const awaySeedBadge = game?.away_seed ? `<span class="seed-pill">#${game.away_seed}</span> ` : '';
   const homeSeedBadge = game?.home_seed ? `<span class="seed-pill">#${game.home_seed}</span> ` : '';
@@ -1067,9 +1079,46 @@ function renderSimBox(plays, homeTeam, awayTeam, source) {
 // ----------------------------------------------------------------
 // PAGE: POSTSEASON (CFP Bracket, Conference Championships, Bowls)
 // ----------------------------------------------------------------
+// The real bowl and CFP games (the model's forecasts, then final scores), by round. Shown above the season simulation's bracket.
+function buildRealPostseason(real) {
+  const order = ['National Championship', 'Semifinal', 'Quarterfinal', 'First Round', 'Bowl'];
+  const title = r => r === 'Bowl' ? 'Bowl games' : (r === 'National Championship' ? 'CFP National Championship' : `CFP ${r}${r === 'Semifinal' || r === 'Quarterfinal' ? 's' : ''}`);
+  const box = document.createElement('div');
+  box.className = 'real-postseason';
+  const played = real.filter(g => g.completed).length;
+  box.innerHTML = `
+    <div class="section-header">
+      <h1 class="section-title">Bowl season and the College Football Playoff</h1>
+      <span>${real.length} games &nbsp;·&nbsp; ${played} played</span>
+    </div>
+    <p class="forecast-legend">The real games, with the model's forecast for each (market-free; the selector's blended mode applies here too). Matchups appear as CFBD lists them,
+      and a playoff round's forecasts include the earlier rounds' results.</p>`;
+  order.forEach(r => {
+    const games = real.filter(g => g.round === r);
+    if (!games.length) return;
+    const h = document.createElement('h2');
+    h.className = 'section-title';
+    h.style.margin = '1.4rem 0 .6rem';
+    h.textContent = title(r);
+    const grid = document.createElement('div');
+    grid.className = 'games-grid';
+    games.forEach(g => grid.appendChild(buildGameCard(g)));
+    box.append(h, grid);
+  });
+  return box;
+}
+
 async function renderPostseason() {
   const tok = beginRender();
   showLoader();
+  // Once the real bowl and CFP games exist they replace the season simulation's projected bracket; until then the projection is shown.
+  const real = await apiFetch('/api/postseason/real').catch(() => []);
+  if (tok !== renderToken) return;
+  if (real.length) {
+    app.innerHTML = '';
+    app.appendChild(buildRealPostseason(real));
+    return;
+  }
   let data;
   try {
     data = await apiFetch(`/api/postseason?snapshot=${state.currentSnapshot ?? ''}`);
