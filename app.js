@@ -2032,7 +2032,7 @@ async function renderTeams() {
       <td>${r.committee_rank ?? '—'}</td>
       <td class="${r.pts_vs_model > 0 ? 'pos' : r.pts_vs_model < 0 ? 'neg' : ''}" title="${escHtml(performanceNote(r.z))}">${fmtSigned(r.pts_vs_model)}</td>
       <td class="${r.wins_minus_exp > 0 ? 'pos' : r.wins_minus_exp < 0 ? 'neg' : ''}">${fmtSigned(r.wins_minus_exp)}</td>
-      <td>${r.next_opponent ? escHtml(`Wk ${r.next_week} ${r.next_opponent}`) : '—'}</td>
+      <td>${r.next_opponent ? escHtml(`${state.weekLabels && state.weekLabels[r.next_week] ? 'Post' : 'Wk ' + r.next_week} ${r.next_opponent}`) : '—'}</td>
     </tr>`).join('');
     applySort(document.getElementById('teams-table'));          // keep the chosen sort across a search or conference filter
   };
@@ -2081,9 +2081,9 @@ async function renderTeam(slug) {
     const sim = g.sim_score
       ? `<a href="#/pbp/${g.game_id}/${g.week}" title="Open the simulated game">${g.sim_score[0]}–${g.sim_score[1]}</a>` : '<span class="muted">—</span>';
     return `<tr>
-      <td>${g.week}</td>
+      <td>${g.postseason ? 'Post' : g.week}</td>
       <td>${escHtml(fmtDate(g.date))}</td>
-      <td>${venue} ${teamLogo(g.opponent, 'team-logo team-logo-sm')}${opp}${oppRank}${g.conference_game ? ' <span class="conf-pill" title="Conference game">C</span>' : ''}</td>
+      <td>${venue} ${teamLogo(g.opponent, 'team-logo team-logo-sm')}${opp}${oppRank}${g.event ? ` <span class="muted small">${escHtml(g.event)}</span>` : ''}${g.conference_game ? ' <span class="conf-pill" title="Conference game">C</span>' : ''}</td>
       <td>${result}</td>
       ${predictionCell(g)}
       <td>${sim}</td>
