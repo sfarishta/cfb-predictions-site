@@ -335,6 +335,10 @@ function mapToStaticPath(apiUrl) {
     const id = psGameMatch[1];
     return { filePath: `${STATIC_BASE}/postseason/game_${id}_${snapTag}.json` };
   }
+  // 7b. Projected CFP bracket (one file)
+  if (path.startsWith('/api/postseason/projection')) {
+    return { filePath: `${STATIC_BASE}/postseason/projection.json` };
+  }
   // 7a. Real bowl and CFP games (one file)
   if (path.startsWith('/api/postseason/real')) {
     return { filePath: `${STATIC_BASE}/postseason/real.json` };
@@ -1080,6 +1084,81 @@ function renderSimBox(plays, homeTeam, awayTeam, source) {
 // PAGE: POSTSEASON (CFP Bracket, Conference Championships, Bowls)
 // ----------------------------------------------------------------
 // The real bowl and CFP games (the model's forecasts, then final scores), by round. Shown above the season simulation's bracket.
+// The projected CFP bracket (simulation/cfp_projection.py): the announced field, real results where played, the favorite advancing elsewhere.
+function buildProjectedNode(g, subtitle, isFinal = false) {
+  const homeWon = g.sim_home_score > g.sim_away_score;
+  const awayWon = g.sim_away_score > g.sim_home_score;
+  const node = document.createElement('div');
+  node.className = `bracket-node${isFinal ? ' bracket-node-final' : ''}`;
+  const venueLabel = g.neutral_site ? '🏟 Neutral' : `🏠 @ ${g.home_team}`;
+  const homeP = g.home_win_prob != null ? Math.round(100 * g.home_win_prob) : null;
+  const statusTxt = g.status === 'final' ? 'Final' : (g.status === 'forecast' ? 'Forecast' : 'Projected');
+  const row = (team, seed, score, won, pct) => `
+    <div class="bracket-team-row ${won ? 'winner' : 'loser'}">
+      <div class="bracket-team-left">
+        <span class="seed-pill">#${escHtml(seed)}</span>
+        ${teamLogo(team, 'team-logo team-logo-sm')}
+        <span class="bracket-team-name">${teamLink(team)}</span>
+        ${pct != null ? `<span class="muted small" title="Model win probability">${pct}%</span>` : ''}
+      </div>
+      <span class="bracket-score">${Math.round(score)}</span>
+    </div>`;
+  node.innerHTML = `
+    <div class="bracket-node-header">
+      <span class="bracket-bowl-name">${escHtml(subtitle)}</span>
+      <span class="bracket-venue">${escHtml(venueLabel)}</span>
+    </div>
+    ${row(g.away_team, g.away_seed, g.sim_away_score, awayWon, homeP != null ? 100 - homeP : null)}
+    ${row(g.home_team, g.home_seed, g.sim_home_score, homeWon, homeP)}
+    <div class="bracket-node-footer"><span>${statusTxt}</span></div>`;
+  return node;
+}
+
+function buildProjectedBracket(proj) {
+  const box = document.createElement('div');
+  box.className = 'projected-bracket';
+  const champ = proj.national_champion;
+  const fin = proj.championship;
+  const loser = fin.winner === fin.home_team ? fin.away_team : fin.home_team;
+  const loserSeed = fin.winner === fin.home_team ? fin.away_seed : fin.home_seed;
+  const seedsHtml = (proj.seeds ?? []).map(s => `
+    <div class="seed-chip ${s.bye ? 'seed-bye' : ''}" title="Power rating ${escHtml(s.power_rating)}">
+      <span class="seed-num">#${escHtml(s.seed)}</span>${teamLogo(s.team, 'team-logo team-logo-sm')}
+      <span class="seed-team">${teamLink(s.team)}</span>
+      ${s.record ? `<span class="seed-rec">(${escHtml(s.record)})</span>` : ''}
+      <span class="seed-tag">${s.bye ? 'BYE' : ''}</span>
+    </div>`).join('');
+  box.innerHTML = `
+    <div class="section-header">
+      <h1 class="section-title">Projected College Football Playoff</h1>
+      <span>field as announced &nbsp;·&nbsp; played forward from week ${escHtml(proj.as_of_week)}</span>
+    </div>
+    <div class="champion-banner">
+      <div class="champion-trophy">🏆</div>
+      <div class="champion-info">
+        <div class="champion-eyebrow">Projected CFP National Champion</div>
+        <div class="champion-name"><span class="seed-pill champ-seed">#${escHtml(proj.national_champion_seed)}</span>
+          ${teamLogo(champ, 'team-logo team-logo-lg')}${teamLink(champ)}</div>
+        <div class="champion-sub">Over #${escHtml(loserSeed)} ${escHtml(loser)}
+          <strong>${Math.max(fin.sim_home_score, fin.sim_away_score)}–${Math.min(fin.sim_home_score, fin.sim_away_score)}</strong></div>
+      </div>
+    </div>
+    <p class="forecast-legend">${escHtml(proj.note)} Games already played show their real score; a game with a published forecast keeps it; the rest are simulated with the
+      same five-seed model, and the winner moves on. Rerun after every round.</p>
+    <div class="seeds-strip">${seedsHtml}</div>
+    <div class="bracket-scroll-wrap"><div class="bracket-tree">
+      <div class="bracket-col"><div class="bracket-col-header"><span>First Round</span><span class="bracket-col-sub">Seeds 5–8 host on campus</span></div><div class="bracket-col-body" id="proj-r1"></div></div>
+      <div class="bracket-col"><div class="bracket-col-header"><span>Quarterfinals</span><span class="bracket-col-sub">Neutral site</span></div><div class="bracket-col-body" id="proj-qf"></div></div>
+      <div class="bracket-col"><div class="bracket-col-header"><span>Semifinals</span><span class="bracket-col-sub">Neutral site</span></div><div class="bracket-col-body" id="proj-sf"></div></div>
+      <div class="bracket-col bracket-col-final"><div class="bracket-col-header"><span>National Championship</span><span class="bracket-col-sub">Neutral site</span></div><div class="bracket-col-body" id="proj-final"></div></div>
+    </div></div>`;
+  box.querySelector('#proj-r1').append(...proj.round_1.map(g => buildProjectedNode(g, g.event || 'First Round')));
+  box.querySelector('#proj-qf').append(...proj.quarterfinals.map(g => buildProjectedNode(g, g.bowl_name || 'Quarterfinal')));
+  box.querySelector('#proj-sf').append(...proj.semifinals.map(g => buildProjectedNode(g, 'Semifinal')));
+  box.querySelector('#proj-final').append(buildProjectedNode(fin, 'National Championship', true));
+  return box;
+}
+
 function buildRealPostseason(real) {
   const order = ['National Championship', 'Semifinal', 'Quarterfinal', 'First Round', 'Bowl'];
   const title = r => r === 'Bowl' ? 'Bowl games' : (r === 'National Championship' ? 'CFP National Championship' : `CFP ${r}${r === 'Semifinal' || r === 'Quarterfinal' ? 's' : ''}`);
@@ -1115,7 +1194,10 @@ async function renderPostseason() {
   const real = await apiFetch('/api/postseason/real').catch(() => []);
   if (tok !== renderToken) return;
   if (real.length) {
+    const proj = await apiFetch('/api/postseason/projection').catch(() => null);
+    if (tok !== renderToken) return;
     app.innerHTML = '';
+    if (proj) app.appendChild(buildProjectedBracket(proj));
     app.appendChild(buildRealPostseason(real));
     return;
   }
